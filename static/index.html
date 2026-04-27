@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>펫 응급 - Pet Emergency</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { background-color: #0a192f; color: #e6f1ff; font-family: 'Pretendard', sans-serif; }
+        .accent-green { color: #64ffda; }
+        .bg-accent-green { background-color: #64ffda; }
+        .btn-primary { background-color: #64ffda; color: #0a192f; font-weight: bold; border-radius: 0.5rem; padding: 1rem; width: 100%; transition: 0.3s; }
+        .btn-primary:hover { opacity: 0.8; }
+        .card { background-color: #112240; border-radius: 1rem; padding: 1.5rem; box-shadow: 0 10px 30px -15px rgba(2,12,27,0.7); }
+        .hidden { display: none; }
+        #map { height: 300px; border-radius: 0.5rem; margin-top: 1rem; }
+        .warning-banner { background-color: #ff4d4d; color: white; padding: 0.75rem; font-weight: bold; text-align: center; border-radius: 0.5rem; margin-bottom: 1rem; position: sticky; top: 0; z-index: 50; }
+    </style>
+</head>
+<body class="p-4 max-w-md mx-auto">
+
+    <!-- 1단계: 진입 -->
+    <div id="step1" class="space-y-8 py-10">
+        <h1 class="text-3xl font-bold text-center accent-green mb-10">PET EMERGENCY</h1>
+        <div class="flex flex-col gap-6">
+            <button onclick="selectPet('강아지')" class="card hover:border-2 border-cyan-400 transition-all">
+                <div class="text-6xl mb-4">🐶</div>
+                <div class="text-2xl font-bold">강아지</div>
+            </button>
+            <button onclick="selectPet('고양이')" class="card hover:border-2 border-cyan-400 transition-all">
+                <div class="text-6xl mb-4">🐱</div>
+                <div class="text-2xl font-bold">고양이</div>
+            </button>
+        </div>
+    </div>
+
+    <!-- 2단계: 진단 -->
+    <div id="step2" class="hidden space-y-6">
+        <h2 class="text-2xl font-bold accent-green">증상 체크</h2>
+        <div class="card space-y-4">
+            <div class="grid grid-cols-2 gap-2">
+                <label class="flex items-center space-x-2"><input type="checkbox" name="symptom" value="호흡곤란"> <span>호흡곤란</span></label>
+                <label class="flex items-center space-x-2"><input type="checkbox" name="symptom" value="출혈"> <span>출혈</span></label>
+                <label class="flex items-center space-x-2"><input type="checkbox" name="symptom" value="의식저하"> <span>의식저하</span></label>
+                <label class="flex items-center space-x-2"><input type="checkbox" name="symptom" value="구토"> <span>구토</span></label>
+                <label class="flex items-center space-x-2"><input type="checkbox" name="symptom" value="설사"> <span>설사</span></label>
+                <label class="flex items-center space-x-2"><input type="checkbox" name="symptom" value="발열"> <span>발열</span></label>
+            </div>
+            <textarea id="description" class="w-full bg-[#0a192f] border border-slate-700 p-2 rounded" placeholder="추가 증상을 입력하세요..."></textarea>
+            <div>
+                <label class="block mb-2">사진 업로드 (최대 3MB)</label>
+                <input type="file" id="photo" accept="image/*" class="w-full text-sm text-slate-400">
+            </div>
+            <div class="flex items-center space-x-2 text-sm">
+                <input type="checkbox" id="consent">
+                <label for="consent">사진 업로드 및 데이터 활용에 동의합니다.</label>
+            </div>
+            <button onclick="analyzeSymptoms()" class="btn-primary">분석하기</button>
+        </div>
+    </div>
+
+    <!-- 3단계: 결과 -->
+    <div id="step3" class="hidden space-y-6">
+        <div class="warning-banner">⚠️ 반드시 수의사와 상의하세요. 이 정보는 참고용일 뿐입니다.</div>
+        <div id="analysisResult" class="card space-y-4">
+            <div class="flex justify-between items-center">
+                <h2 class="text-xl font-bold">분석 결과</h2>
+                <span id="urgencyBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-red-600">긴급</span>
+            </div>
+            <div class="border-t border-slate-700 pt-4">
+                <p class="text-sm text-slate-400">추정 질병</p>
+                <p id="conditions" class="text-lg font-semibold accent-green"></p>
+            </div>
+            <div class="space-y-2">
+                <p class="text-sm text-slate-400">응급처치 안내</p>
+                <ul id="firstAid" class="list-disc list-inside text-sm space-y-1"></ul>
+            </div>
+            <div class="p-3 bg-slate-800 rounded text-sm italic" id="recommendation"></div>
+            <button onclick="showNearby()" class="btn-primary">근처 동물병원/약국 찾기</button>
+        </div>
+    </div>
+
+    <!-- 4단계: 액션 (지도) -->
+    <div id="step4" class="hidden space-y-4">
+        <h2 class="text-2xl font-bold accent-green">주변 시설 찾기</h2>
+        <div id="map"></div>
+        <div id="placeList" class="space-y-3 mt-4 overflow-y-auto max-h-60"></div>
+        <button onclick="location.reload()" class="w-full text-slate-400 py-4">처음으로 돌아가기</button>
+    </div>
+
+    <script>
+        let selectedPet = '';
+        let map, markers = [];
+
+        function selectPet(type) {
+            selectedPet = type;
+            document.getElementById('step1').classList.add('hidden');
+            document.getElementById('step2').classList.remove('hidden');
+        }
+
+        async function analyzeSymptoms() {
+            if (!document.getElementById('consent').checked) {
+                alert('데이터 활용 동의가 필요합니다.');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('pet_type', selectedPet);
+            formData.append('description', document.getElementById('description').value);
+            const symptoms = Array.from(document.querySelectorAll('input[name="symptom"]:checked')).map(cb => cb.value);
+            symptoms.forEach(s => formData.append('symptoms', s));
+            const photo = document.getElementById('photo').files[0];
+            if (photo) formData.append('photo', photo);
+
+            // 로딩 처리 생략 (데모용)
+            const response = await fetch('/api/analyze', { method: 'POST', body: formData });
+            const data = await response.json();
+
+            // 결과 화면 업데이트
+            document.getElementById('conditions').innerText = data.estimated_conditions.join(', ');
+            const firstAidList = document.getElementById('firstAid');
+            firstAidList.innerHTML = '';
+            data.first_aid.forEach(item => {
+                const li = document.createElement('li');
+                li.innerText = item;
+                firstAidList.appendChild(li);
+            });
+            document.getElementById('recommendation').innerText = data.recommended_action;
+            document.getElementById('urgencyBadge').innerText = data.urgency;
+            
+            document.getElementById('step2').classList.add('hidden');
+            document.getElementById('step3').classList.remove('hidden');
+        }
+
+        async function showNearby() {
+            document.getElementById('step3').classList.add('hidden');
+            document.getElementById('step4').classList.remove('hidden');
+
+            // 지도 초기화
+            if (!map) {
+                map = L.map('map').setView([37.5665, 126.9780], 14);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '© OpenStreetMap'
+                }).addTo(map);
+            }
+
+            const response = await fetch('/api/nearby?lat=37.5665&lng=126.9780');
+            const data = await response.json();
+            
+            const placeList = document.getElementById('placeList');
+            placeList.innerHTML = '';
+
+            const allPlaces = [...data.hospitals.map(h => ({...h, type: 'hospital'})), ...data.pharmacies.map(p => ({...p, type: 'pharmacy'}))];
+
+            allPlaces.forEach(place => {
+                const marker = L.marker([place.lat, place.lng]).addTo(map)
+                    .bindPopup(`<b>${place.name}</b><br>${place.phone}<br><a href="tel:${place.phone}" class="accent-green">전화하기</a>`);
+                
+                const div = document.createElement('div');
+                div.className = 'card flex justify-between items-center p-3';
+                div.innerHTML = `
+                    <div>
+                        <div class="font-bold">${place.name}</div>
+                        <div class="text-xs text-slate-400">${place.address}</div>
+                    </div>
+                    <a href="tel:${place.phone}" class="bg-accent-green text-navy-900 p-2 rounded-full">📞</a>
+                `;
+                placeList.appendChild(div);
+            });
+        }
+    </script>
+</body>
+</html>
